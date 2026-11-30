@@ -33,3 +33,5 @@ export const MAX_WALK_REQUEST_CHARS = 48_000
 export const MAX_CACHED_ANALYSES = 40
 /** Sessions offered by the /walk picker. */
 export const MAX_HARNESS_SESSIONS = 20
+/** Diff text returned by one MCP `file_diff` call before it is clipped. */
+export const MAX_MCP_DIFF_CHARS = 200_000
