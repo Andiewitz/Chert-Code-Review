@@ -84,6 +84,7 @@ function setup(options: { answer?: (request: string, call: number) => string; be
     sourceLabel: "working tree",
     walkKey: "working",
     baseSessionId: "ses_author",
+    resume: true,
     state,
     persist: () => undefined,
     callbacks: {
@@ -114,18 +115,18 @@ function answerByKind(valid: { plan: string; file: string; ask?: string }) {
 }
 
 describe("walk plan", () => {
-  test("forks once, keeps the agent's order and stores progress", async () => {
+  test("continues the session in place, keeps the agent's order and stores progress", async () => {
     const { harness, state, walk, recorded } = setup({ answer: answerByKind({ plan: planAnswer(["a.ts"]), file: fileAnswer() }) })
     await walk.start()
 
     expect(walk.mode()).toBe("author-context")
-    expect(walk.sessionId()).toBe("fake-fork-1")
+    expect(walk.sessionId()).toBe("ses_author")
     expect(recorded.plans).toEqual(["a.ts"])
     expect(recorded.errors).toEqual([])
     const walkRecord = state.walks.working as WalkRecord
-    expect(walkRecord.forkedSessionId).toBe("fake-fork-1")
+    expect(walkRecord.forkedSessionId).toBe("ses_author")
     expect(walkRecord.harnessId).toBe("fake")
-    expect(harness.calls[0]).toMatchObject({ kind: "start", baseSessionId: "ses_author" })
+    expect(harness.calls[0]).toMatchObject({ kind: "start", baseSessionId: "ses_author", resume: true })
   })
 
   test("appends a file the agent forgot instead of losing it", async () => {

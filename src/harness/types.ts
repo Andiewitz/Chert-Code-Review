@@ -1,10 +1,10 @@
-// The harness interface: what chert needs from a coding CLI in order to fork
+// The harness interface: what chert needs from a coding CLI in order to open
 // the developer's session and ask structured questions through the protocol.
 // Every adapter owns exactly one CLI, so there is one place that spawns it.
 
 /**
- * No harness has a prompt flag for "open a fork", so the fork starts with a
- * trivial request. One wording for both adapters keeps them comparable.
+ * No harness has a prompt flag for "open a session", so the session starts with
+ * a trivial request. One wording for both adapters keeps them comparable.
  */
 export const OPENING_PROMPT = "Reply with the single word: ready."
 
@@ -27,15 +27,20 @@ export type HarnessMode = "author-context" | "fresh"
 
 export interface StartOptions {
   projectRoot: string
-  /** Session to fork. Without one the review starts a fresh session. */
+  /** Session to open. Without one the review starts a fresh session. */
   baseSessionId?: string
-  /** Title for a session chert creates. */
+  /**
+   * Continue `baseSessionId` in place instead of forking it. The review's turns
+   * become part of the developer's conversation, which is the point of `/walk`.
+   */
+  resume?: boolean
+  /** Title for a session chert creates. Ignored when resuming. */
   title?: string
 }
 
 /** A live conversation chert can keep asking. */
 export interface ReviewSession {
-  /** The id every later call resumes. Never the developer's original session. */
+  /** The id every later call resumes. */
   id: string
   mode: HarnessMode
   /** Send one protocol request; resolves with the harness's text answer. */
@@ -54,7 +59,7 @@ export interface HarnessAdapter {
   detect(): Promise<HarnessDetection>
   /** Recent sessions for this project, newest first. Empty when unsupported. */
   listSessions(projectRoot: string): SessionInfo[]
-  /** Fork `baseSessionId`, or start fresh, and return the session to resume. */
+  /** Open `baseSessionId` (forked or resumed), or start fresh. */
   start(options: StartOptions): Promise<ReviewSession>
   /** A single request that keeps no session, for plain prompts. */
   askOnce(projectRoot: string, request: string): Promise<string>

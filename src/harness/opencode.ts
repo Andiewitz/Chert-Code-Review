@@ -1,7 +1,12 @@
 // The opencode adapter. All opencode spawning happens here: detection, session
-// discovery, the one fork at review start, and every later request that resumes
-// it. The call runs `--agent plan`, which denies edits, and never the auto-approve
-// flag.
+// discovery, the one session chert opens at review start, and every later
+// request that continues it. The call runs `--agent plan`, which denies edits,
+// and never the auto-approve flag.
+//
+// `/walk` continues the developer's own session (`--session <id>` without
+// `--fork`), so opencode keeps the model and context it already has. A review
+// that starts fresh, or an explicit fork for callers that ask for one, still
+// uses `--fork` and the guards that go with it.
 //
 // By default every call goes through opencode's own background service, which
 // the CLI starts and authenticates on demand: nothing to launch, nothing to
@@ -15,7 +20,6 @@
 // forked one.
 
 import { tryOr } from "../best-effort"
-import { MAX_HARNESS_SESSIONS } from "../limits"
 import { isRecord } from "./json"
 import {
   MODEL_PROBE_PROMPT,
@@ -23,6 +27,7 @@ import {
   modelErrorHint,
   recommendOpencodeModel,
 } from "./opencode-models"
+import { listOpencodeSessions } from "./opencode-sessions"
 import { probeServer, resolveServerUrl } from "./opencode-server"
 import type { ServerHealth } from "./opencode-server"
 import { describeExit, probeVersion, runProcess } from "./process"
@@ -87,42 +92,6 @@ function closeEventSession(session: ReviewSession): void {
   session.close()
 }
 
-/** opencode reports `updated` in seconds, milliseconds, or an ISO string. */
-function toMillis(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value < 1_000_000_000_000 ? value * 1000 : value
-  }
-  if (typeof value === "string") return tryOr(() => Date.parse(value), 0)
-  return 0
-}
-
-function sessionFrom(raw: unknown): SessionInfo | null {
-  if (!isRecord(raw)) return null
-  const id = typeof raw.id === "string" ? raw.id.trim() : ""
-  if (id === "") return null
-  return {
-    id,
-    title: typeof raw.title === "string" ? raw.title : "",
-    updatedAt: toMillis(raw.updated),
-  }
-}
-
-/** `session list --format json` may print a bare array or wrap it in an object. */
-export function parseSessionList(stdout: string): SessionInfo[] {
-  const parsed = tryOr(() => JSON.parse(stdout) as unknown, null)
-  const raw = Array.isArray(parsed)
-    ? parsed
-    : isRecord(parsed) && Array.isArray(parsed.sessions)
-      ? parsed.sessions
-      : []
-  const sessions: SessionInfo[] = []
-  for (const entry of raw) {
-    const session = sessionFrom(entry)
-    if (session !== null) sessions.push(session)
-  }
-  return sessions.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_HARNESS_SESSIONS)
-}
-
 export interface OpencodeHarnessOptions {
   /** The executable to call. Tests point this at a fake script. */
   command?: string
@@ -168,8 +137,8 @@ function requireAnswer(events: OpencodeEvents): string {
 }
 
 /**
- * The review session for one fork. `close` aborts the in-flight call, which is
- * how quitting chert stops a harness that is still thinking.
+ * The review session for one opencode session. `close` aborts the in-flight
+ * call, which is how quitting chert stops a harness that is still thinking.
  */
 function makeSession(
   id: string,
@@ -208,22 +177,7 @@ function makeSession(
   return session
 }
 
-function listOpencodeSessions(command: string, projectRoot: string): SessionInfo[] {
-  const argv = [command, "session", "list", "--format", "json", "--max-count", String(MAX_HARNESS_SESSIONS)]
-  const stdout = tryOr(() => {
-    const proc = Bun.spawnSync(argv, {
-      cwd: projectRoot,
-      stdout: "pipe",
-      stderr: "pipe",
-      stdin: "ignore",
-      env: { ...process.env },
-    })
-    return proc.exitCode === 0 ? proc.stdout.toString() : ""
-  }, "")
-  return parseSessionList(stdout)
-}
-
-/** Fork the developer's session (or start one) and open it with a tiny prompt. */
+/** Continue the developer's session, fork it, or start a fresh one. */
 async function startOpencode(
   base: () => string[],
   startOptions: StartOptions,
@@ -231,9 +185,16 @@ async function startOpencode(
   model?: string,
   recommend?: () => string | undefined,
 ): Promise<ReviewSession> {
-  const argv = [...base(), "--title", startOptions.title ?? DEFAULT_TITLE]
-  const forkOf = startOptions.baseSessionId
-  if (forkOf !== undefined) argv.push("--session", forkOf, "--fork")
+  const baseSessionId = startOptions.baseSessionId
+  const resume = startOptions.resume === true && baseSessionId !== undefined
+  const argv = [...base()]
+  // A title would rename the developer's conversation, so only fresh/forked
+  // sessions get one.
+  if (!resume) argv.push("--title", startOptions.title ?? DEFAULT_TITLE)
+  if (baseSessionId !== undefined) {
+    argv.push("--session", baseSessionId)
+    if (!resume) argv.push("--fork")
+  }
   argv.push(OPENING_PROMPT)
   const events = await runOnce(argv, { cwd: startOptions.projectRoot, timeoutMs })
   if (events.error !== null) {
@@ -247,10 +208,13 @@ async function startOpencode(
   }
   requireAnswer(events)
   const id = requireSessionId(events, argv)
-  if (forkOf !== undefined && id === forkOf) {
+  if (resume && id !== baseSessionId) {
+    throw new Error(`opencode continued session ${id} instead of ${baseSessionId}`)
+  }
+  if (!resume && baseSessionId !== undefined && id === baseSessionId) {
     throw new Error("opencode did not fork; refusing to write into your original conversation")
   }
-  const mode = forkOf === undefined ? "fresh" : "author-context"
+  const mode = baseSessionId === undefined ? "fresh" : "author-context"
   return makeSession(id, mode, base, startOptions.projectRoot, timeoutMs, model, recommend)
 }
 

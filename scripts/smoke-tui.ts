@@ -620,18 +620,22 @@ if (!args.includes("--server")) {
   console.error("chert called opencode without --server")
   process.exit(1)
 }
+// The walk continues the author's session: no --fork, and the id comes back
+// unchanged so chert can verify it.
+if (args.includes("--fork")) {
+  console.error("chert forked the author's session")
+  process.exit(1)
+}
 const prompt = args[args.length - 1]
 const sessionAt = args.indexOf("--session")
-const sessionId = args.includes("--fork") ? "ses_walk" : sessionAt === -1 ? "ses_new" : args[sessionAt + 1]
+const sessionId = sessionAt === -1 ? "ses_new" : args[sessionAt + 1]
 const emit = (text) =>
   console.log(JSON.stringify({ type: "text", sessionID: sessionId, part: { type: "text", text } }))
 const b = prompt.includes("src/b.ts")
 const anchor = b
   ? { side: "new", start: 2, end: 2, quote: "export const b2 = 2" }
   : { side: "new", start: 2, end: 2, quote: "export const a2 = 2" }
-if (args.includes("--fork")) {
-  emit("ready")
-} else if (prompt.includes("Project file:")) {
+if (prompt.includes("Project file:")) {
   emit(JSON.stringify({
     protocol: "chert-review/1",
     path: b ? "src/b.ts" : "src/a.ts",
@@ -656,7 +660,7 @@ if (args.includes("--fork")) {
 }
 `
 
-/** /walk end to end: fork, plan, file analysis, verified notes. */
+/** /walk end to end: continue, plan, file analysis, verified notes. */
 async function phaseWalkTests(): Promise<void> {
   if (process.platform === "win32") {
     console.log("phaseWalkTests skipped on win32")
@@ -704,7 +708,7 @@ async function phaseWalkTests(): Promise<void> {
       await setup.renderOnce()
       {
         const frame = setup.captureCharFrame()
-        assert(frame.includes("/walk opencode"), "typing /walk shows the opencode model suggestion")
+        assert(frame.includes("continue this project's newest opencode session"), "typing /walk shows the continue option")
         assert(frame.includes("/walk fresh"), "typing /walk shows the fresh option")
       }
       await setup.mockInput.pressKey("RETURN")
@@ -769,7 +773,7 @@ async function phaseWalkTests(): Promise<void> {
         walks: Record<string, { forkedSessionId: string; mode: string }>
         approvals: Record<string, unknown>
       }
-      assert(stored.walks.working.forkedSessionId === "ses_walk", "walk stores the forked session")
+      assert(stored.walks.working.forkedSessionId === "ses_author", "walk continues the author's session")
       assert(stored.walks.working.mode === "author-context", "walk records author context")
       assert(stored.approvals["src/a.ts"] !== undefined, "walk approval for a is persisted")
       assert(stored.approvals["src/b.ts"] !== undefined, "walk approval for b is persisted")
@@ -1030,18 +1034,13 @@ async function main(): Promise<void> {
     frame = setup.captureCharFrame()
     assert(frame.includes("[ opencode/big-pickle ]"), "/connect opencode restores the saved pin")
 
-    // /walk suggestions source the saved pin, and `opencode ` lists models.
+    // /walk suggestions name the continue and fresh choices; no model picker.
     await setup.mockInput.pressKeys("/walk ".split(""))
     await setup.renderOnce()
     frame = setup.captureCharFrame()
-    assert(frame.includes("/walk opencode opencode/big-pickle"), "/walk suggests the saved pin")
-    await setup.mockInput.pressEscape()
-    await new Promise((r) => setTimeout(r, 60))
-    await setup.renderOnce()
-    await setup.mockInput.pressKeys("/walk opencode ".split(""))
-    await setup.renderOnce()
-    frame = setup.captureCharFrame()
-    assert(frame.includes("/walk opencode opencode/beam-free"), "/walk opencode lists models")
+    assert(frame.includes("continue this project's newest opencode session"), "/walk suggests continuing the session")
+    assert(frame.includes("/walk fresh"), "/walk still offers fresh")
+    assert(!frame.includes("/walk opencode"), "/walk no longer asks for a model")
     await setup.mockInput.pressEscape()
     await new Promise((r) => setTimeout(r, 60))
     await setup.renderOnce()

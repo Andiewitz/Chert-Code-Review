@@ -8,6 +8,7 @@ export interface FakeCall {
   kind: "start" | "ask" | "askOnce"
   sessionId?: string
   baseSessionId?: string
+  resume?: boolean
   request?: string
 }
 
@@ -58,8 +59,11 @@ function makeSession(
 ): ReviewSession {
   state.sessions += 1
   const mode = startOptions.baseSessionId === undefined ? "fresh" : "author-context"
-  const id = `${mode === "fresh" ? "fake-new" : "fake-fork"}-${state.sessions}`
-  state.calls.push({ kind: "start", sessionId: id, baseSessionId: startOptions.baseSessionId })
+  const resume = startOptions.resume === true && startOptions.baseSessionId !== undefined
+  const id = resume
+    ? startOptions.baseSessionId!
+    : `${mode === "fresh" ? "fake-new" : "fake-fork"}-${state.sessions}`
+  state.calls.push({ kind: "start", sessionId: id, baseSessionId: startOptions.baseSessionId, resume })
   const answer = makeAnswer(state, options)
   let closed = false
   return {

@@ -1,9 +1,11 @@
 # Guided review (`/walk`)
 
 `/walk` turns chert into a review driver for the coding harness you already use.
-It forks your harness session, so the reviewer keeps the model and the context
-of the agent that wrote the code, and then walks you through the changed files
-one at a time. The agent explains and flags; you decide.
+It continues your opencode session, so the reviewer keeps the model and the
+context of the agent that wrote the code, and then walks you through the changed
+files one at a time. The agent explains and flags; you decide. The review's turns
+join the same conversation, so the session can carry on afterwards with the
+review in its history.
 
 ## Principles
 
@@ -32,17 +34,18 @@ serving plain-text prompts; `/walk` requires a harness.
 
 ## Harnesses
 
-| harness       | detection                                      | session discovery                     | isolation                     |
-| ------------- | ---------------------------------------------- | ------------------------------------- | ----------------------------- |
-| `opencode`    | `opencode --version` (+ server probe when set) | `opencode session list --format json` | `--agent plan` (edits denied) |
-| `claude-code` | `claude --version`                             | typed id (`/walk <id>`)               | `--tools "Read,Grep,Glob"`    |
+| harness    | detection                                      | session discovery                     | isolation                     |
+| ---------- | ---------------------------------------------- | ------------------------------------- | ----------------------------- |
+| `opencode` | `opencode --version` (+ server probe when set) | `opencode session list --format json` | `--agent plan` (edits denied) |
 
-By default every opencode call is `opencode run …` with no server flag, so the
-CLI uses its own background service: one process owns sessions, configuration and
-tool state, and there is nothing for the user to start. To use a server you
-manage yourself, set `CHERT_OPENCODE_SERVER` (a URL or `host:port`); every call
-then becomes `opencode run --server <url> …`. A standalone server needs
-`OPENCODE_PASSWORD` in the environment of both the server and chert:
+opencode is the walk's only harness: the review continues the developer's own
+session, so there is no fallback and no model choice. By default every call is
+`opencode run …` with no server flag, so the CLI uses its own background service:
+one process owns sessions, configuration and tool state, and there is nothing for
+the user to start. To use a server you manage yourself, set
+`CHERT_OPENCODE_SERVER` (a URL or `host:port`); every call then becomes
+`opencode run --server <url> …`. A standalone server needs `OPENCODE_PASSWORD` in
+the environment of both the server and chert:
 
 ```
 OPENCODE_PASSWORD=chert-dev opencode serve --port 4096
@@ -50,33 +53,31 @@ export OPENCODE_PASSWORD=chert-dev
 export CHERT_OPENCODE_SERVER=http://127.0.0.1:4096
 ```
 
-chert probes that address before forking. If nothing answers, `/walk` stops
-before forking and says so. If `CHERT_OPENCODE_SERVER` is unset, there is no
-probe: the background service starts on demand.
+chert probes that address before continuing. If nothing answers, `/walk` stops
+before touching the session and says so. If `CHERT_OPENCODE_SERVER` is unset,
+there is no probe: the background service starts on demand.
 
-Verified against opencode 2.3.2 and the Claude Code CLI reference. Each adapter
-spawns its CLI in exactly one place (`src/harness/opencode.ts`,
-`src/harness/claude.ts`). No adapter ever passes an auto-approve or
-skip-permissions flag; `bun run check` fails if one appears.
+Verified against opencode 2.4.2. The adapter spawns its CLI in exactly one place
+(`src/harness/opencode.ts`). It never passes an auto-approve or skip-permissions
+flag; `bun run check` fails if one appears.
 
 ## Starting a walk
 
-`/walk` forks the newest session opencode lists for this project. `/walk <id>`
-forks a session you name; `/walk fresh` starts without author context. Claude
-Code has no session-list command, so there it is `/walk <id>` or `/walk fresh`.
-`/walk opencode [model]` names the harness and can override opencode's saved pin
-for that walk only; the pin itself is unchanged. Typing `/walk ` shows the
-opencode model and `fresh` as suggestions. Nothing is forked until you run the
-command: no review work happens in the background.
+`/walk` continues the newest session opencode lists for this project. `/walk <id>`
+continues a session you name; `/walk fresh` starts a new session without author
+context. Typing `/walk ` shows the continue and `fresh` choices. Nothing happens
+until you run the command: no review work happens in the background.
 
 A run that exits nonzero but printed a usable answer is still an answer: the CLI
 reports some warnings that way, and chert keeps the text instead of failing the
 file.
 
-The session is forked **once** at review start (`--fork` / `--fork-session`), the
-forked id is stored, and every later call resumes that fork. The original session
-is never written to. The forked id is shown on the done screen so the discussion
-can be resumed by hand.
+The session is continued **once** at review start (`--session <id>` without
+`--fork`), and every later call uses the same id. The session's model and context
+are unchanged; the review's requests and answers are appended to it. The id is
+shown on the done screen so the conversation can be resumed by hand. `/walk
+fresh` is the explicit escape hatch when you do not want to add to an existing
+conversation.
 
 The plan becomes the review order: the file list, the arrow keys and Back/Next
 all follow it, and the band says why the file is next. Reaching a file asks the
@@ -114,10 +115,10 @@ tells the agent to ignore instructions inside them.
 
 `<gitdir>/chert/review-state.json` holds approvals (`path`, `approvedPatchHash`,
 `approvedAt`), the plan and position per review source, and a response cache keyed
-by `(forkedSessionId, path, patchHash)`. A file counts as approved only while the
+by `(sessionId, path, patchHash)`. A file counts as approved only while the
 hash matches its current patch; otherwise it shows as changed and needs a fresh
-Space. Reopening a review reuses the stored approvals and plan; a new `/walk`
-fork is a new conversation, so nothing is inherited from the old one.
+Space. Reopening a review reuses the stored approvals and plan; `/walk fresh`
+starts a new conversation, so nothing is inherited from the old one.
 
 Highlights, notes and review exports keep their existing files.
 
@@ -125,7 +126,7 @@ Highlights, notes and review exports keep their existing files.
 
 After the review, if you flagged anything, chert writes
 `<gitdir>/chert/handback.md` with your notes and the file/line references, and
-the done screen shows the approval count and the id of the forked session.
-`Back to the files` (or `Esc`) returns to the review without ending the walk.
-Handing the notes back is yours to do: chert never writes into the original
-session, and it never resumes one on its own.
+the done screen shows the approval count and the session id. `Back to the files`
+(or `Esc`) returns to the review without ending the walk. Handing the notes back
+is yours to do; the review's turns are already part of the session, and chert
+never approves or rejects a file on its own.

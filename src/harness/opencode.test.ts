@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createOpencodeHarness, parseEvents, parseSessionList } from "./opencode"
+import { createOpencodeHarness, parseEvents } from "./opencode"
+import { parseSessionList } from "./opencode-sessions"
 import { MODEL_PROBE_PROMPT } from "./opencode-models"
 import { probeServer, resolveServerUrl } from "./opencode-server"
 import { OPENING_PROMPT } from "./types"
@@ -60,7 +61,7 @@ if (sessionArg === null) {
   emit("ses_fresh", "answer:" + prompt)
   process.exit(0)
 }
-emit(sessionArg, "answer:" + prompt)
+emit(process.env.FAKE_RESUME_ID || sessionArg, "answer:" + prompt)
 `
 
 interface FakeCli {
@@ -101,6 +102,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.FAKE_LOG
   delete process.env.FAKE_FORK_ID
+  delete process.env.FAKE_RESUME_ID
 })
 
 describe("resolveServerUrl", () => {
@@ -268,6 +270,38 @@ describe("opencode harness", () => {
     // Every later call resumes the fork and never the developer's session.
     const resumptions = calls.slice(1).map((argv) => argv[argv.indexOf("--session") + 1])
     expect(resumptions).toEqual(["ses_forked", "ses_forked"])
+  })
+
+  test.skipIf(skip)("resumes the developer's session in place when asked", async () => {
+    const session = await harness({ serverUrl: "127.0.0.1:4096" }).start({
+      projectRoot: process.cwd(),
+      baseSessionId: "ses_author",
+      resume: true,
+      title: "Review: main",
+    })
+
+    expect(session.mode).toBe("author-context")
+    expect(session.id).toBe("ses_author")
+
+    await session.ask("first")
+    session.close()
+
+    const calls = fake.calls()
+    expect(calls[0]).not.toContain("--fork")
+    expect(calls[0]).not.toContain("--title")
+    expect(calls[0].slice(calls[0].indexOf("--session") + 1, calls[0].indexOf("--session") + 2)).toEqual([
+      "ses_author",
+    ])
+    expect(calls[0].slice(calls[0].indexOf("--agent") + 1, calls[0].indexOf("--agent") + 2)).toEqual(["plan"])
+    expect(calls[0][calls[0].length - 1]).toBe(OPENING_PROMPT)
+    expect(calls.slice(1).map((argv) => argv[argv.indexOf("--session") + 1])).toEqual(["ses_author"])
+  })
+
+  test.skipIf(skip)("refuses a resume that continued a different session", async () => {
+    process.env.FAKE_RESUME_ID = "ses_other"
+    await expect(
+      harness().start({ projectRoot: process.cwd(), baseSessionId: "ses_author", resume: true }),
+    ).rejects.toThrow("continued session ses_other instead of ses_author")
   })
 
   test.skipIf(skip)("starts a fresh session when there is no base", async () => {

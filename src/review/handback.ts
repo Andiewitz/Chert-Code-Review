@@ -1,6 +1,6 @@
 // The hand-back: after a walk in which the human flagged something, write their
-// notes with file and line references so the original author session can pick
-// them up. chert writes this file and stops; it never writes into a session.
+// notes with file and line references as a portable summary. chert writes this
+// file and stops; the review's own turns already live in the session.
 
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"

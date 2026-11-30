@@ -5,7 +5,7 @@
 //     the hash of its current patch. This is the one approval mechanism; the
 //     old in-memory "reviewed" set used the same path+patchHash rule, so its
 //     semantics carry over without a second store.
-//   - walks: the plan, position and forked session per review source, so
+//   - walks: the plan, position and review session per review source, so
 //     reopening a review resumes where the developer stopped.
 //   - cache: a validated file analysis per (session, path, patch hash), so
 //     reopening or stepping back does not spend tokens again.
@@ -27,6 +27,7 @@ export type WalkMode = "author-context" | "fresh"
 
 export interface WalkRecord {
   harnessId: string
+  /** The continued session. The field keeps its old name so saved state loads. */
   forkedSessionId: string
   mode: WalkMode
   plan: PlanOrderEntry[]

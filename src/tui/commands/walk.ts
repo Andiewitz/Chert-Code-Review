@@ -1,35 +1,25 @@
-// /walk starts the guided review: fork the author's harness session and let the
-// agent narrate each changed file. The command only forwards the argument; the
-// TUI decides which harness to use and the walk controller does the rest.
+// /walk: hand the review to the developer's opencode session. The command
+// itself only parses the argument; the TUI owns the session and the harness.
 
 import type { CommandContext } from "./context"
 
-/** What a /walk argument asks for. The harness is opencode unless named. */
+/** What a /walk argument asks for. No argument means the newest session. */
 export interface WalkRequest {
-  /** An explicit harness. Only opencode takes a model on the command line. */
-  harness?: "opencode"
-  /** Use this model for this walk instead of opencode's saved pin. */
-  model?: string
-  /** Fork this session instead of the project's newest. */
+  /** Continue this session instead of the project's newest. */
   sessionId?: string
   /** Start without author context. */
   fresh?: boolean
 }
 
 /**
- * `/walk` with no argument forks the newest session; `fresh` starts clean;
- * `opencode [model]` names the harness and optionally overrides the model for
- * this walk; anything else is a session id. The override is not saved.
+ * `/walk` with no argument continues the newest session for this project;
+ * `fresh` starts clean; anything else is a session id. The session keeps its
+ * own model and conversation, so there is nothing else to choose.
  */
 export function parseWalkArg(arg: string): WalkRequest {
   const trimmed = arg.trim()
   if (trimmed === "") return {}
-  const [first, ...rest] = trimmed.split(/\s+/)
-  if (first === "opencode") {
-    const model = rest.join(" ").trim()
-    return model === "" ? { harness: "opencode" } : { harness: "opencode", model }
-  }
-  if (first === "fresh") return { fresh: true }
+  if (trimmed === "fresh") return { fresh: true }
   return { sessionId: trimmed }
 }
 

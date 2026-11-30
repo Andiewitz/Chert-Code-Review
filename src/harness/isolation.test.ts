@@ -15,7 +15,7 @@ const FORBIDDEN = [
   "dangerously-bypass-approvals-and-sandbox",
 ]
 
-const ADAPTERS = ["opencode.ts", "claude.ts"].map((name) => join(import.meta.dir, name))
+const ADAPTERS = ["opencode.ts"].map((name) => join(import.meta.dir, name))
 
 describe("harness isolation", () => {
   test("the adapter directory holds only the files this check knows about", () => {
@@ -23,11 +23,11 @@ describe("harness isolation", () => {
       (name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
     )
     expect(sources.sort()).toEqual([
-      "claude.ts",
       "fake.ts",
       "json.ts",
       "opencode-models.ts",
       "opencode-server.ts",
+      "opencode-sessions.ts",
       "opencode.ts",
       "process.ts",
       "types.ts",

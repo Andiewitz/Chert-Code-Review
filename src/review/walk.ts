@@ -46,6 +46,8 @@ export interface WalkOptions {
   /** Key the plan and position are stored under (see sourceKey). */
   walkKey: string
   baseSessionId?: string
+  /** Continue `baseSessionId` instead of forking it. */
+  resume?: boolean
   /** Shared with the TUI, which also writes approvals into it. */
   state: ReviewState
   persist: () => void
@@ -55,7 +57,7 @@ export interface WalkOptions {
 export interface Walk {
   sessionId(): string | null
   mode(): WalkMode | null
-  /** Fork once, ask for the reading order, report it. */
+  /** Open the session, ask for the reading order, report it. */
   start(): Promise<void>
   /** Fetch (or reuse) one file's analysis, with verified highlights. */
   analyze(path: string): Promise<WalkFileResult | null>
@@ -221,11 +223,12 @@ async function startWalk(context: Context): Promise<void> {
   const { harness, projectRoot, files, sourceLabel, callbacks } = context.options
   try {
     callbacks.status(`Opening ${harness.label}…`)
-    // The fork itself is a call too, so it is guarded like every other one.
+    // The opening call is a call too, so it is guarded like every other one.
     const before = snapshotTree(projectRoot)
     context.session = await harness.start({
       projectRoot,
       baseSessionId: context.options.baseSessionId,
+      resume: context.options.resume,
       title: `Review: ${sourceLabel}`,
     })
     const report = compareTrees(before, snapshotTree(projectRoot))

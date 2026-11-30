@@ -12,9 +12,9 @@ import { PROTOCOL, jsonSchemaFor } from "./protocol"
 import type { RequestType } from "./protocol"
 
 /**
- * Identifies the request wording. A review forks a fresh session, so a cached
- * analysis can never outlive the wording that produced it; the version is sent
- * so a transcript says which prompt an answer came from.
+ * Identifies the request wording. A review can continue an existing session, so
+ * a cached analysis must be keyed to the wording that produced it; the version
+ * is sent so a transcript says which prompt an answer came from.
  */
 export const PROMPT_VERSION = "1"
 
@@ -37,10 +37,9 @@ const RULES = `Rules:
 function preamble(type: RequestType): string {
   return `chert guided review · ${PROTOCOL} · prompt ${PROMPT_VERSION} · ${type}
 
-You are the guide for the author reviewing their own change. This session is a
-fork of the one that wrote the code, so use that context: explain what the
-change is trying to do and where it is risky. The human makes every decision;
-your job is to explain and to ask.
+You are the guide for the author reviewing their own change. This session wrote
+the code, so use that context: explain what the change is trying to do and where
+it is risky. The human makes every decision; your job is to explain and to ask.
 
 ${RULES}
 

@@ -74,9 +74,7 @@ import { createWalk } from "../review/walk"
 import type { Walk, WalkFileResult } from "../review/walk"
 import type { AskResponse, PlanResponse } from "../review/protocol"
 import type { HarnessAdapter } from "../harness/types"
-import { createClaudeHarness } from "../harness/claude"
 import { createOpencodeHarness } from "../harness/opencode"
-import { recommendOpencodeModel } from "../harness/opencode-models"
 import { probeVersion } from "../harness/process"
 import { parseWalkArg, walkCommand } from "./commands/walk"
 import type { WalkRequest } from "./commands/walk"
@@ -458,21 +456,8 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     return allThemeTargets().filter((s) => matches(s.label) || matches(s.description) || matches(s.key))
   })
 
-  // /walk takes a session id, `fresh`, or `opencode [model]`. Model rows come
-  // from opencode's own list; the first row uses the saved pin. Listing spawns
-  // the CLI, so keep one result for the life of this screen.
-  let walkModelCache: string[] | null = null
-  function walkModels(): string[] {
-    if (walkModelCache === null) {
-      walkModelCache = tryOr(() => createOpencodeHarness().listModels?.() ?? [], [])
-    }
-    return walkModelCache
-  }
-
-  function opencodePin(): string | undefined {
-    return connector() === "opencode" ? model() : storedModel("opencode")
-  }
-
+  // /walk takes an optional session id, or `fresh`. The session carries its own
+  // model and context, so there is nothing else to choose here.
   const walkInput = createMemo(() => {
     const v = inputValue()
     if (!v.toLowerCase().startsWith("/walk ")) return null
@@ -482,46 +467,22 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   const walkSuggestions = createMemo(() => {
     const raw = walkInput()
     if (raw === null) return [] as Suggestion[]
-    const pin = opencodePin()
-    const model = pin ?? recommendOpencodeModel(walkModels())
-    const opencodeRow: Suggestion = {
-      key: "walk-opencode",
-      label: `/walk opencode ${model ?? "(default)"}`,
-      description: pin
-        ? "walk with opencode using the saved pin"
-        : model === undefined
-          ? "walk with opencode's default model"
-          : "walk with a recommended opencode model",
-      insert: model === undefined ? "/walk opencode" : `/walk opencode ${model}`,
-    }
-    const freshRow: Suggestion = {
-      key: "walk-fresh",
-      label: "/walk fresh",
-      description: "no author context; still a guided review",
-      insert: "/walk fresh",
-    }
-
-    const trimmed = raw.trim()
-    const lower = trimmed.toLowerCase()
-    if (raw.toLowerCase().startsWith("opencode ")) {
-      const needle = raw.slice("opencode ".length).trim().toLowerCase()
-      const rows: Suggestion[] = []
-      if (pin !== undefined && pin.toLowerCase().includes(needle)) rows.push(opencodeRow)
-      for (const id of walkModels()) {
-        if (!id.toLowerCase().includes(needle)) continue
-        rows.push({
-          key: id,
-          label: `/walk opencode ${id}`,
-          description: "this walk only; pin it with /connect",
-          insert: `/walk opencode ${id}`,
-        })
-        if (rows.length === 8) break
-      }
-      const seen = new Set<string>()
-      return rows.filter((s) => (seen.has(s.insert) ? false : (seen.add(s.insert), true)))
-    }
-
-    return [opencodeRow, freshRow].filter((s) => lower === "" || s.label.toLowerCase().includes(lower))
+    const rows: Suggestion[] = [
+      {
+        key: "walk-session",
+        label: "/walk",
+        description: "continue this project's newest opencode session",
+        insert: "/walk",
+      },
+      {
+        key: "walk-fresh",
+        label: "/walk fresh",
+        description: "no author context; still a guided review",
+        insert: "/walk fresh",
+      },
+    ]
+    const lower = raw.trim().toLowerCase()
+    return rows.filter((s) => lower === "" || s.label.toLowerCase().includes(lower))
   })
 
   const filteredCommands = createMemo(() => {
@@ -822,31 +783,15 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   }
 
   /**
-   * The first harness that can be used now, and why none could when the
-   * answer is null. opencode counts as usable only with its server running.
-   * An explicit `/walk opencode …` never falls back to Claude.
+   * opencode is the walk's only harness: the review continues the developer's
+   * own session, so there is no fallback and no model choice. It counts as
+   * usable only with its server running.
    */
-  async function chooseHarness(
-    modelOverride?: string,
-    onlyOpencode = false,
-  ): Promise<{ harness: HarnessAdapter | null; reason: string }> {
-    // The walk is opencode's, so it uses opencode's pin even when another
-    // connector is active. The chosen model rides on the adapter: opencode gets
-    // --model, and a refused model is reported with the fix, not bare stderr.
-    const openModel = modelOverride ?? (connector() === "opencode" ? model() : storedModel("opencode"))
-    const opencode = createOpencodeHarness({ model: openModel })
+  async function chooseHarness(): Promise<{ harness: HarnessAdapter | null; reason: string }> {
+    const opencode = createOpencodeHarness()
     const found = await opencode.detect()
     if (found.available) return { harness: opencode, reason: "" }
-    if (onlyOpencode) {
-      return { harness: null, reason: found.reason ?? "opencode is not available." }
-    }
-    const claude = createClaudeHarness()
-    const claudeFound = await claude.detect()
-    if (claudeFound.available) return { harness: claude, reason: "" }
-    return {
-      harness: null,
-      reason: `${found.reason ?? "No harness found."} Claude Code was not found either.`,
-    }
+    return { harness: null, reason: found.reason ?? "opencode is not available." }
   }
 
   /** Forget everything the current walk produced; the session itself is closed separately. */
@@ -973,9 +918,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     if (request.fresh === true) return undefined
     if (request.sessionId !== undefined) return request.sessionId
     return harness.listSessions(cwd())[0]?.id
-  }
-
-  function walkKeyFor(): string {
+  }  function walkKeyFor(): string {
     const src = reviewSource()
     const detail =
       src.kind === "commit" ? src.sha : src.kind === "branch" ? `${src.base}...${src.mergeBase}` : ""
@@ -993,6 +936,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       sourceLabel: sourceLabel(),
       walkKey: walkKeyFor(),
       baseSessionId,
+      resume: baseSessionId !== undefined,
       state: reviewState,
       persist: persistReviewState,
       callbacks: {
@@ -1016,10 +960,10 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   }
 
   /**
-   * /walk: fork a harness session and let it narrate each changed file. With
-   * no argument the newest session for this project is used, `fresh` starts
-   * without author context, `opencode [model]` names the harness and can
-   * override the model for this walk, and anything else is a session id.
+   * /walk: continue an opencode session and let it narrate each changed file.
+   * With no argument the newest session for this project is continued, `fresh`
+   * starts without author context, and anything else is a session id. The
+   * session keeps its model and conversation.
    */
   async function startWalk(arg: string): Promise<void> {
     const list = files() ?? []
@@ -1028,21 +972,19 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       return
     }
     const request = parseWalkArg(arg)
-    const choice = await chooseHarness(request.model, request.harness === "opencode")
+    const choice = await chooseHarness()
     if (choice.harness === null) {
       showError(`${choice.reason} Then run /walk again.`)
       return
     }
     const harness = choice.harness
     const baseSessionId = walkBaseSession(harness, request)
-    const openModel = request.model ?? (connector() === "opencode" ? model() : storedModel("opencode"))
-    const modelNote = harness.id === "opencode" && openModel !== undefined ? ` · model ${openModel}` : ""
     stopWalk()
     addEntry(
       "system",
       baseSessionId === undefined
-        ? `No author session to fork; starting a fresh ${harness.label} session${modelNote}.`
-        : `Forking ${harness.label} session ${baseSessionId}${modelNote}.`,
+        ? `No author session to continue; starting a fresh ${harness.label} session.`
+        : `Continuing ${harness.label} session ${baseSessionId}.`,
     )
     setView("review")
     walk = beginWalk(harness, list, baseSessionId)
@@ -1050,14 +992,14 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     await walk.start()
     const session = walk.sessionId()
     if (session === null) {
-      // The fork failed: leave the review usable without a walk.
+      // The opening call failed: leave the review usable without a walk.
       stopWalk()
       return
     }
     setWalkSession(session)
   }
 
-  /** A question for the forked session, shown in the same answer pane. */
+  /** A question for the review session, shown in the same answer pane. */
   async function askWalkAgent(prompt: string): Promise<void> {
     if (walk === null) return
     const path = file()?.path
@@ -1109,7 +1051,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
 
   // Menu options
   const menuOptions = createMemo<SelectOption[]>(() => [
-    { name: "Walk through with agent", description: "fork the author's session", value: 0 },
+    { name: "Walk through with agent", description: "continue your opencode session", value: 0 },
     { name: "Browse files", description: "every file in the project", value: 1 },
     { name: "Session log", description: "this session's messages and output", value: 2 },
     { name: "Recent projects", description: "switch to another project", value: 3 },
@@ -2059,7 +2001,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
           </text>
           <Show when={walkSession() !== null}>
             <text fg={COLORS().dim}>
-              {`Review session ${walkSession()}. Your notes are yours; chert never writes into the original session.`}
+              {`Review session ${walkSession()}. Your notes are yours; the review's turns stay in this conversation.`}
             </text>
           </Show>
           <box height={1} />

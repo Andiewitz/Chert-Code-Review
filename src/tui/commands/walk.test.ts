@@ -13,13 +13,6 @@ describe("parseWalkArg", () => {
 
   test("anything else is a session id", () => {
     expect(parseWalkArg("ses_abc123")).toEqual({ sessionId: "ses_abc123" })
-  })
-
-  test("opencode names the harness with or without a model", () => {
-    expect(parseWalkArg("opencode")).toEqual({ harness: "opencode" })
-    expect(parseWalkArg("opencode opencode/big-pickle")).toEqual({
-      harness: "opencode",
-      model: "opencode/big-pickle",
-    })
+    expect(parseWalkArg("opencode opencode/big-pickle")).toEqual({ sessionId: "opencode opencode/big-pickle" })
   })
 })

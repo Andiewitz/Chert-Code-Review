@@ -94,7 +94,7 @@ bun dev
 An explicit server needs `OPENCODE_PASSWORD` in chert's environment because a
 standalone `opencode serve` prints a password on startup and refuses clients that
 do not present it. `CHERT_OPENCODE_SERVER` accepts a URL or a bare `host:port`.
-See [docs/opencode.md](docs/opencode.md) for the session/fork details.
+See [docs/opencode.md](docs/opencode.md) for the session and server details.
 
 ```
 <!-- commands:start -->
