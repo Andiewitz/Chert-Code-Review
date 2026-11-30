@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { activeProcessCount, killAllProcesses, probeVersion, runProcess, runProcessOrThrow } from "./process"
 
 const skip = process.platform === "win32"
@@ -23,6 +26,18 @@ describe("runProcess", () => {
   test.skipIf(skip)("feeds stdin", async () => {
     const result = await runProcess(["cat"], { cwd: process.cwd(), input: "piped" })
     expect(result.stdout).toBe("piped")
+  })
+
+  test.skipIf(skip)("sets PWD to the spawn directory", async () => {
+    // opencode resolves its project location from PWD; a stale inherited value
+    // would hide MCP servers registered for the repository.
+    const dir = mkdtempSync(join(tmpdir(), "chert-pwd-"))
+    try {
+      const result = await runProcess(["sh", "-c", "printf '%s' \"$PWD\""], { cwd: dir })
+      expect(result.stdout).toBe(dir)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test.skipIf(skip)("kills a child that overruns its timeout and leaves nothing behind", async () => {

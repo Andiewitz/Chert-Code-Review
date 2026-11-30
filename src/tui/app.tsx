@@ -76,6 +76,9 @@ import type { AskResponse, PlanResponse } from "../review/protocol"
 import type { HarnessAdapter } from "../harness/types"
 import { createOpencodeHarness } from "../harness/opencode"
 import { probeVersion } from "../harness/process"
+import { startReviewTools } from "../mcp/host"
+import type { ReviewToolsHandle } from "../mcp/host"
+import type { ReviewToolSource } from "../mcp/tools"
 import { parseWalkArg, walkCommand } from "./commands/walk"
 import type { WalkRequest } from "./commands/walk"
 
@@ -211,6 +214,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   // Bumped whenever the walk is stopped or replaced; late callbacks are ignored.
   let walkToken = 0
   let walk: Walk | null = null
+  let reviewTools: ReviewToolsHandle | null = null
   const [highlights, setHighlights] = createSignal<Highlight[]>([])
   const [resolvedHighlights, setResolvedHighlights] = createSignal(
     new Map<string, { startRow: number; endRow: number; moved: boolean } | null>(),
@@ -817,10 +821,22 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     walkToken += 1
     walk?.close()
     walk = null
+    reviewTools?.close()
+    reviewTools = null
     resetWalkOutput()
     setBusy(false)
     setStatus("")
   }
+
+  // The renderer can be disposed without going through /quit (tests, embedding),
+  // so release the MCP server and the harness here too. No signals: the tree is
+  // already being torn down.
+  onCleanup(() => {
+    walk?.close()
+    walk = null
+    reviewTools?.close()
+    reviewTools = null
+  })
 
   function showWalkReport(path: string): boolean {
     const report = walkReports.get(path)
@@ -918,11 +934,43 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     if (request.fresh === true) return undefined
     if (request.sessionId !== undefined) return request.sessionId
     return harness.listSessions(cwd())[0]?.id
-  }  function walkKeyFor(): string {
+  }
+
+  function walkKeyFor(): string {
     const src = reviewSource()
     const detail =
       src.kind === "commit" ? src.sha : src.kind === "branch" ? `${src.base}...${src.mergeBase}` : ""
     return sourceKey(src.kind, detail)
+  }
+
+  /** Live data for the read-only MCP tools; nothing here can change the review. */
+  function reviewToolSource(): ReviewToolSource {
+    return {
+      snapshot: () => {
+        const src = reviewSource()
+        const key = walkKeyFor()
+        const current = file()?.path ?? ""
+        return {
+          projectRoot: cwd(),
+          sourceLabel: sourceLabel(),
+          sourceKind: src.kind,
+          sessionId: walk?.sessionId() ?? null,
+          mode: walk?.mode() ?? null,
+          files: files() ?? [],
+          approvals: Object.values(reviewState.approvals).map((approval) => ({
+            path: approval.path,
+            approvedAt: approval.approvedAt,
+          })),
+          plan: reviewState.walks[key]?.plan ?? [],
+          position: Math.max(0, queue().indexOf(current)),
+        }
+      },
+      diff: (path) => {
+        const changed = (files() ?? []).find((entry) => entry.path === path)
+        if (changed === undefined) return null
+        return tryOr(() => loadPatch(cwd(), changed, reviewSource()), null)
+      },
+    }
   }
 
   function beginWalk(harness: HarnessAdapter, list: ReviewFile[], baseSessionId: string | undefined): Walk {
@@ -937,6 +985,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       walkKey: walkKeyFor(),
       baseSessionId,
       resume: baseSessionId !== undefined,
+      reviewTools: reviewTools !== null,
       state: reviewState,
       persist: persistReviewState,
       callbacks: {
@@ -980,6 +1029,22 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     const harness = choice.harness
     const baseSessionId = walkBaseSession(harness, request)
     stopWalk()
+    const toolsToken = walkToken
+    setStatus("Connecting review tools…")
+    const started = await startReviewTools(reviewToolSource(), cwd()).catch((error: unknown) => ({
+      tools: null,
+      reason: error instanceof Error ? error.message : String(error),
+    }))
+    if (toolsToken !== walkToken) {
+      // Quit or another /walk while the tools were starting: do not attach them.
+      started.tools?.close()
+      return
+    }
+    reviewTools = started.tools
+    setStatus("")
+    if (started.tools === null) {
+      addEntry("system", `Review tools unavailable (${started.reason}); the walk continues without them.`)
+    }
     addEntry(
       "system",
       baseSessionId === undefined
@@ -1217,6 +1282,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       setPromptValue,
       openMenu: () => setMenuOpen(true),
       quit: () => {
+        stopWalk()
         renderer.destroy()
         process.exit(0)
       },
@@ -1443,6 +1509,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
         setMenuOpen(false)
         return
       case 9: // Quit
+        stopWalk()
         renderer.destroy()
         process.exit(0)
         return
@@ -1499,6 +1566,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       return
     }
     if (i === 3) {
+      stopWalk()
       renderer.destroy()
       process.exit(0)
       return

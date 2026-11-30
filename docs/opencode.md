@@ -39,6 +39,19 @@ Start a review in chert:
 /walk fresh      # no author context; start a new session
 ```
 
+## Read-only review tools
+
+For the duration of a walk, chert starts a loopback MCP server and registers it
+with the running opencode service under the project directory. The session can
+call `chert_review_state`, `chert_file_diff` and `chert_guidelines`; all three
+are read-only, and approvals stay with the human. Registration uses opencode's
+runtime API, so the user's `opencode.json` is untouched, and chert removes the
+server when the walk ends.
+
+Each CLI call runs with the project root as both its working directory and its
+`PWD`, because opencode resolves the session location from `PWD`. A mismatch
+would leave the runtime-registered tools invisible to the run.
+
 ## Pin a model
 
 The walk inherits the session's model, but plain prompts and other opencode

@@ -62,16 +62,46 @@ function fakeOpencodeScript(parts: string[]): string {
 }
 
 /**
- * A stand-in for `opencode serve`. chert only asks it for `/global/health`, and
- * points every other call at the fake CLI on PATH.
+ * A stand-in for `opencode serve`. chert asks it for `/global/health`, registers
+ * its review MCP server through the runtime API, and points every other call at
+ * the fake CLI on PATH.
  */
 function startFakeOpencodeServer(): { url: string; stop: () => void } {
+  let registered = false
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(request) {
-      if (new URL(request.url).pathname === "/global/health") {
+    async fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname === "/global/health") {
         return Response.json({ healthy: true, version: "2.3.0" })
+      }
+      if (url.pathname === "/api/mcp") {
+        return Response.json({
+          location: { directory: "" },
+          data: registered ? [{ name: "chert", status: { status: "connected" } }] : [],
+        })
+      }
+      if (url.pathname.startsWith("/api/experimental/mcp/chert")) {
+        const file = process.env.FAKE_MCP_FILE
+        if (request.method === "PUT") {
+          const body = (await request.json()) as {
+            config?: { url?: string; headers?: Record<string, string> }
+          }
+          if (file !== undefined && body.config?.url !== undefined) {
+            writeFileSync(
+              file,
+              JSON.stringify({ url: body.config.url, headers: body.config.headers ?? {} }),
+            )
+          }
+          registered = true
+          return new Response(null, { status: 204 })
+        }
+        if (request.method === "DELETE") {
+          registered = false
+          if (file !== undefined) rmSync(file, { force: true })
+          return new Response(null, { status: 204 })
+        }
       }
       return new Response("not found", { status: 404 })
     },
@@ -602,6 +632,7 @@ async function phaseFTests(): Promise<void> {
 
 /** A fake opencode that speaks the walk protocol without a model. */
 const WALK_FAKE = `#!/usr/bin/env bun
+const { readFileSync } = require("node:fs")
 const args = process.argv.slice(2)
 if (args[0] === "--version") {
   console.log("2.3.0")
@@ -620,6 +651,12 @@ if (!args.includes("--server")) {
   console.error("chert called opencode without --server")
   process.exit(1)
 }
+// Runtime MCP registration is scoped to the project location opencode derives
+// from PWD. A mismatch means the tools registered for the repo are invisible.
+if (process.env.PWD !== process.cwd()) {
+  console.error("opencode's PWD does not match its cwd")
+  process.exit(1)
+}
 // The walk continues the author's session: no --fork, and the id comes back
 // unchanged so chert can verify it.
 if (args.includes("--fork")) {
@@ -631,6 +668,27 @@ const sessionAt = args.indexOf("--session")
 const sessionId = sessionAt === -1 ? "ses_new" : args[sessionAt + 1]
 const emit = (text) =>
   console.log(JSON.stringify({ type: "text", sessionID: sessionId, part: { type: "text", text } }))
+const mcpFile = process.env.FAKE_MCP_FILE
+async function callChert(name, input) {
+  if (!mcpFile) return null
+  try {
+    const config = JSON.parse(readFileSync(mcpFile, "utf8"))
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: Object.assign({ "content-type": "application/json" }, config.headers || {}),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: name, arguments: input || {} },
+      }),
+    })
+    const body = await response.json()
+    return JSON.parse(body.result.content[0].text)
+  } catch {
+    return null
+  }
+}
 const b = prompt.includes("src/b.ts")
 const anchor = b
   ? { side: "new", start: 2, end: 2, quote: "export const b2 = 2" }
@@ -647,9 +705,14 @@ if (prompt.includes("Project file:")) {
     questions: [b ? "why b2?" : "why a2?"],
   }))
 } else if (prompt.includes("plan")) {
+  const state = await callChert("chert_review_state", {})
+  const diff = await callChert("chert_file_diff", { path: "src/b.ts" })
+  const toolNote = state
+    ? " (tools: " + state.counts.total + " files" + (diff && diff.patch ? ", diff: yes" : "") + ")"
+    : ""
   emit(JSON.stringify({
     protocol: "chert-review/1",
-    overview: "adds a2 and b2",
+    overview: "adds a2 and b2" + toolNote,
     order: [
       { path: "src/b.ts", reason: "start with the new file" },
       { path: "src/a.ts", reason: "then the edit" },
@@ -673,6 +736,7 @@ async function phaseWalkTests(): Promise<void> {
   const prevCfg = process.env.CHERT_CONFIG_DIR
   const prevPath = process.env.PATH
   const prevServer = process.env.CHERT_OPENCODE_SERVER
+  const prevMcpFile = process.env.FAKE_MCP_FILE
   const server = startFakeOpencodeServer()
   try {
     const script = join(binDir, "opencode")
@@ -682,6 +746,7 @@ async function phaseWalkTests(): Promise<void> {
     process.env.PATH = binDir + ":" + (process.env.PATH ?? "")
     process.env.CHERT_CONFIG_DIR = cfg
     process.env.CHERT_OPENCODE_SERVER = server.url
+    process.env.FAKE_MCP_FILE = join(repo, ".git", "chert-mcp.json")
 
     runGit(repo, ["init", "-b", "main"])
     runGit(repo, ["config", "user.email", "smoke@example.com"])
@@ -717,6 +782,8 @@ async function phaseWalkTests(): Promise<void> {
       let frame = setup.captureCharFrame()
       console.log("WALK FRAME:\n" + frame + "\nENDWALK")
       assert(frame.includes("adds a2 and b2"), "walk plan overview reaches the screen")
+      assert(frame.includes("tools: 2 files"), "walk agent calls chert_review_state")
+      assert(frame.includes("diff: yes"), "walk agent calls chert_file_diff")
       assert(frame.includes("b line added"), "walk starts with the agent's first file")
       assert(frame.includes("start with the new file"), "band explains why this file is first")
       assert(!frame.includes("You asked:"), "analysis is not labelled as a question")
@@ -789,6 +856,8 @@ async function phaseWalkTests(): Promise<void> {
     else process.env.PATH = prevPath
     if (prevServer === undefined) delete process.env.CHERT_OPENCODE_SERVER
     else process.env.CHERT_OPENCODE_SERVER = prevServer
+    if (prevMcpFile === undefined) delete process.env.FAKE_MCP_FILE
+    else process.env.FAKE_MCP_FILE = prevMcpFile
     rmSync(repo, { recursive: true, force: true })
     rmSync(cfg, { recursive: true, force: true })
     rmSync(binDir, { recursive: true, force: true })

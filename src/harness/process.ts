@@ -60,7 +60,8 @@ export async function runProcess(argv: string[], options: ProcessOptions): Promi
     stdout: "pipe",
     stderr: "pipe",
     stdin: options.input === undefined ? "ignore" : "pipe",
-    env: { ...process.env, ...options.env },
+    // opencode resolves its project location from PWD; keep it equal to the cwd.
+    env: { ...process.env, PWD: options.cwd, ...options.env },
   })
   children.add(proc)
   let timedOut = false

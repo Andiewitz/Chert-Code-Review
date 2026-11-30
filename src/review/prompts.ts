@@ -34,13 +34,17 @@ const RULES = `Rules:
   copied without the leading "+", "-" or space from the diff.
 - Only anchor lines that are present in the diff below; never invent a line.`
 
-function preamble(type: RequestType): string {
+function preamble(type: RequestType, tools = false): string {
+  const toolLine =
+    tools === true
+      ? `\nRead-only review tools are available as chert_review_state, chert_file_diff and chert_guidelines (opencode exposes them under the chert server). Use them to check the live review; never assume a file is approved.\n`
+      : ""
   return `chert guided review · ${PROTOCOL} · prompt ${PROMPT_VERSION} · ${type}
 
 You are the guide for the author reviewing their own change. This session wrote
 the code, so use that context: explain what the change is trying to do and where
 it is risky. The human makes every decision; your job is to explain and to ask.
-
+${toolLine}
 ${RULES}
 
 JSON schema:
@@ -89,6 +93,8 @@ export interface PlanPromptInput {
   projectRoot: string
   sourceLabel: string
   files: PlanFileInput[]
+  /** Tell the agent about the read-only review tools when they are registered. */
+  tools?: boolean
 }
 
 /** Ask for an overview and a reading order over the whole change. */
@@ -96,7 +102,7 @@ export function planRequest(input: PlanPromptInput): string {
   const list = input.files
     .map((file) => `- ${file.path} (${file.status}, +${file.additions} -${file.deletions})`)
     .join("\n")
-  return `${preamble("plan")}
+  return `${preamble("plan", input.tools)}
 
 Project: ${input.projectRoot}
 Reviewing: ${input.sourceLabel}
@@ -116,13 +122,15 @@ export interface FilePromptInput {
   rows: Row[]
   /** The plan's overview, so the file answer stays in the same story. */
   overview?: string
+  /** Tell the agent about the read-only review tools when they are registered. */
+  tools?: boolean
 }
 
 /** Ask for the review of one file, with its diff numbered on both sides. */
 export function fileRequest(input: FilePromptInput): string {
   const rendered = renderRows(input.rows)
   const overview = input.overview === undefined ? "" : `\nChange overview: ${input.overview}\n`
-  return `${preamble("file")}
+  return `${preamble("file", input.tools)}
 
 Project file: ${input.path} (${input.status}, +${input.additions} -${input.deletions})
 ${overview}
@@ -142,6 +150,8 @@ export interface AskPromptInput {
   rows?: Row[]
   /** Text the human selected, if any. */
   selection?: string
+  /** Tell the agent about the read-only review tools when they are registered. */
+  tools?: boolean
 }
 
 /** Ask a free question, optionally about one file or a selection. */
@@ -155,7 +165,7 @@ export function askRequest(input: AskPromptInput): string {
     const rendered = renderRows(input.rows, ROW_BUDGET / 2)
     parts.push(`Diff rows are "old new ±  text":\n${rendered.text}`)
   }
-  return `${preamble("ask")}
+  return `${preamble("ask", input.tools)}
 
 Answer in "text". Add anchors only for lines you actually refer to; leave the
 array empty otherwise.

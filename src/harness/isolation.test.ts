@@ -25,6 +25,7 @@ describe("harness isolation", () => {
     expect(sources.sort()).toEqual([
       "fake.ts",
       "json.ts",
+      "opencode-mcp.ts",
       "opencode-models.ts",
       "opencode-server.ts",
       "opencode-sessions.ts",

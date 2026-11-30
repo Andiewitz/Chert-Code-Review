@@ -48,6 +48,8 @@ export interface WalkOptions {
   baseSessionId?: string
   /** Continue `baseSessionId` instead of forking it. */
   resume?: boolean
+  /** The read-only MCP tools are registered for this walk. */
+  reviewTools?: boolean
   /** Shared with the TUI, which also writes approvals into it. */
   state: ReviewState
   persist: () => void
@@ -247,7 +249,12 @@ async function startWalk(context: Context): Promise<void> {
       deletions: file.deletions,
     }))
     const result = await guarded(context, (live) =>
-      askValidated(live, planRequest({ projectRoot, sourceLabel, files: listed }), "plan", validatePlan),
+      askValidated(
+        live,
+        planRequest({ projectRoot, sourceLabel, files: listed, tools: context.options.reviewTools }),
+        "plan",
+        validatePlan,
+      ),
     )
     callbacks.status("")
     if (context.guardTripped !== null) return
@@ -286,6 +293,7 @@ async function analyzeInner(context: Context, path: string): Promise<WalkFileRes
         deletions: file.deletions,
         rows,
         overview: context.overview === "" ? undefined : context.overview,
+        tools: context.options.reviewTools,
       }),
       "file",
       validateFile,
@@ -338,7 +346,14 @@ async function askWalk(context: Context, question: string, path?: string, select
     const file = path === undefined ? undefined : context.byPath.get(path)
     const rows = file === undefined ? undefined : rowsFor(context, file).rows
     const result = await serial(context, () =>
-      guarded(context, (live) => askValidated(live, askRequest({ question, path, rows, selection }), "ask", validateAsk)),
+      guarded(context, (live) =>
+        askValidated(
+          live,
+          askRequest({ question, path, rows, selection, tools: context.options.reviewTools }),
+          "ask",
+          validateAsk,
+        ),
+      ),
     )
     if (context.guardTripped !== null) return null
     if (result.value === null) {

@@ -86,6 +86,24 @@ and each file keeps its own explanation. Moving away from a file keeps its
 answer; coming back restores it instead of spending tokens again. The next
 unapproved file is warmed while you read.
 
+## Review tools (read-only)
+
+While a walk is open, chert starts a loopback MCP server and registers it with
+opencode for the project directory. The review session can then call:
+
+| tool                 | returns                                                               |
+| -------------------- | --------------------------------------------------------------------- |
+| `chert_review_state` | source, changed files, approvals and the current reading order        |
+| `chert_file_diff`    | the unified patch for one path already in the review                  |
+| `chert_guidelines`   | the review contract: read-only, anchors must match, the human decides |
+
+The tools read the live review and nothing else. They cannot approve, edit or
+persist; Space remains the only approval. Registration goes through opencode's
+runtime API, so `opencode.json` is not modified, and chert removes the server
+when the walk ends. If the service is unreachable, the walk continues without
+the tools and says so. The tools are offered in the plan, file and ask prompts,
+so the agent can check state and diffs instead of guessing.
+
 ## Protocol (`chert-review/1`)
 
 JSON only, validated by hand in `src/review/protocol.ts`; the exported schema is
