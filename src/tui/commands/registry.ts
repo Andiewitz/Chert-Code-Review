@@ -51,7 +51,7 @@ export const COMMAND_DEFS: CommandDef[] = [
   },
   {
     name: "walk",
-    usage: "/walk [opencode [model]|fresh|session-id]",
+    usage: "/walk [fresh|session-id]",
     description: "guided review: an agent walks you through each file",
     takesArg: true,
   },

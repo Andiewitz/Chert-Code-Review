@@ -53,7 +53,7 @@ export function readOpencodeService(): OpencodeService | null {
   return { url, password: typeof raw.password === "string" ? raw.password : "" }
 }
 
-function authHeaders(service: OpencodeService): Record<string, string> {
+export function authHeaders(service: OpencodeService): Record<string, string> {
   const encoded = Buffer.from(`opencode:${service.password}`).toString("base64")
   return { authorization: `Basic ${encoded}` }
 }

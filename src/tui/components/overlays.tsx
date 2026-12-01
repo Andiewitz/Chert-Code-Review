@@ -17,6 +17,9 @@ export interface OverlaysProps {
   reviewPickerOpen(): boolean
   reviewPickerIndex(): number
   allReviewTargets(): Suggestion[]
+  walkPickerOpen(): boolean
+  walkPickerIndex(): number
+  walkPickerOptions(): SelectOption[]
   projectsOpen(): boolean
   projectsIndex(): number
   hasProject(): boolean
@@ -51,6 +54,15 @@ export function Overlays(props: OverlaysProps) {
           }
           index={props.reviewPickerIndex}
           empty="Nothing to review yet."
+          maxRows={props.maxRows}
+        />
+      </Show>
+      <Show when={props.walkPickerOpen()}>
+        <DropUp
+          title="Conversations"
+          rows={options(props.walkPickerOptions)}
+          index={props.walkPickerIndex}
+          empty="No conversations — choose Fresh session."
           maxRows={props.maxRows}
         />
       </Show>

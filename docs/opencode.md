@@ -10,10 +10,11 @@ Verified against opencode `2.4.2`.
 ## What chert needs
 
 1. The `opencode` CLI on `PATH` (`opencode --version` must work).
-2. A session in the same project directory. opencode records a session's
-   `directory` per project, and `opencode session list` only returns sessions for
-   the current project, so run chert from the repository root (or a subfolder;
-   chert opens the repo root).
+2. A conversation to continue. `/walk` lists conversations across projects
+   through opencode's service API, so a session started from another directory
+   (including the one you are chatting in) can be chosen. A conversation keeps
+   its recorded directory for the walk, which is what keeps its project-scoped
+   tools visible.
 3. Nothing else. The session already carries a model, so `/walk` neither asks
    for one nor overrides it. The `/connect` pin still applies to plain prompts;
    it never changes the model of a continued session.
@@ -34,7 +35,7 @@ recommended setup for a single user on one machine.
 Start a review in chert:
 
 ```
-/walk            # continue the newest session opencode lists for this project
+/walk            # pick a conversation (running first), or start fresh
 /walk <id>       # continue a specific session
 /walk fresh      # no author context; start a new session
 ```
@@ -103,15 +104,20 @@ Before continuing, chert probes the configured address. If nothing answers,
 
 ## Continue a specific author session
 
-List sessions for the current project:
+The picker reads `GET /api/session` from opencode's service, which returns
+sessions across project directories. Running conversations sort first, then the
+most recently updated; the picker shows each session's directory and model and
+marks the session you are currently in. Subagent and archived sessions are not
+offered.
+
+The CLI's project-scoped list is the fallback when the service is not reachable:
 
 ```
 opencode session list --format json --max-count 5
 ```
 
 Each entry has `id`, `title`, `updated`, `created`, `projectId` and `directory`.
-Use the id with `/walk <id>`. With no argument, chert takes the newest entry
-(`updated` descending).
+Use the id with `/walk <id>` to skip the picker.
 
 The session is continued in place with `--session <id>` and no `--fork`. Chert
 checks that opencode returned the same id and refuses to continue otherwise.

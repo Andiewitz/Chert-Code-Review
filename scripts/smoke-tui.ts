@@ -66,7 +66,7 @@ function fakeOpencodeScript(parts: string[]): string {
  * its review MCP server through the runtime API, and points every other call at
  * the fake CLI on PATH.
  */
-function startFakeOpencodeServer(): { url: string; stop: () => void } {
+function startFakeOpencodeServer(sessionDirectory = ""): { url: string; stop: () => void } {
   let registered = false
   const server = Bun.serve({
     port: 0,
@@ -75,6 +75,20 @@ function startFakeOpencodeServer(): { url: string; stop: () => void } {
       const url = new URL(request.url)
       if (url.pathname === "/global/health") {
         return Response.json({ healthy: true, version: "2.3.0" })
+      }
+      if (url.pathname === "/api/session") {
+        return Response.json({
+          data: [
+            {
+              id: "ses_author",
+              title: "wrote a2",
+              parentID: null,
+              time: { created: 1000, updated: 2000, busy: 3000, idle: 2000 },
+              location: { directory: sessionDirectory },
+              model: { providerID: "opencode", id: "beam-free" },
+            },
+          ],
+        })
       }
       if (url.pathname === "/api/mcp") {
         return Response.json({
@@ -737,7 +751,7 @@ async function phaseWalkTests(): Promise<void> {
   const prevPath = process.env.PATH
   const prevServer = process.env.CHERT_OPENCODE_SERVER
   const prevMcpFile = process.env.FAKE_MCP_FILE
-  const server = startFakeOpencodeServer()
+  const server = startFakeOpencodeServer(repo)
   try {
     const script = join(binDir, "opencode")
     writeFileSync(script, WALK_FAKE)
@@ -773,8 +787,18 @@ async function phaseWalkTests(): Promise<void> {
       await setup.renderOnce()
       {
         const frame = setup.captureCharFrame()
-        assert(frame.includes("continue this project's newest opencode session"), "typing /walk shows the continue option")
+        assert(frame.includes("choose an opencode conversation"), "typing /walk shows the continue option")
         assert(frame.includes("/walk fresh"), "typing /walk shows the fresh option")
+      }
+      await setup.mockInput.pressKey("RETURN")
+      await new Promise((r) => setTimeout(r, 800))
+      await setup.renderOnce()
+      {
+        const frame = setup.captureCharFrame()
+        assert(frame.includes("Conversations"), "no-argument /walk opens the conversation picker")
+        assert(frame.includes("wrote a2"), "the picker lists the author's conversation")
+        assert(frame.includes("running"), "the picker shows whether a conversation is running")
+        assert(frame.includes("Fresh session"), "the picker always offers a fresh start")
       }
       await setup.mockInput.pressKey("RETURN")
       await new Promise((r) => setTimeout(r, 1500))
@@ -1107,7 +1131,7 @@ async function main(): Promise<void> {
     await setup.mockInput.pressKeys("/walk ".split(""))
     await setup.renderOnce()
     frame = setup.captureCharFrame()
-    assert(frame.includes("continue this project's newest opencode session"), "/walk suggests continuing the session")
+    assert(frame.includes("choose an opencode conversation"), "/walk suggests continuing the session")
     assert(frame.includes("/walk fresh"), "/walk still offers fresh")
     assert(!frame.includes("/walk opencode"), "/walk no longer asks for a model")
     await setup.mockInput.pressEscape()

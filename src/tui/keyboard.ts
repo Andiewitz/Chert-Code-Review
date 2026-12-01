@@ -3,7 +3,8 @@
 //
 // PRECEDENCE (do not reorder without checking every overlay):
 //   1. review-source picker (it owns Esc/Enter/arrows while open)
-//   2. Ctrl+P command picker toggle
+//   2. conversation picker (opened by /walk, same ownership)
+//   3. Ctrl+P command picker toggle
 //   3. Esc, in this order: picker, menu, projects, review picker,
 //      prompt text, alert, open the menu
 //   4. suggestion navigation and Tab completion
@@ -40,6 +41,14 @@ export interface KeyboardContext {
   reviewPickerIndex(): number
   setReviewPickerIndex(update: number | ((index: number) => number)): void
   allReviewTargets(): Suggestion[]
+
+  // Conversation picker
+  walkPickerOpen(): boolean
+  setWalkPickerOpen(open: boolean): void
+  walkPickerIndex(): number
+  setWalkPickerIndex(update: number | ((index: number) => number)): void
+  walkPickerOptions(): SelectOption[]
+  handleWalkSelection(index: number): void
 
   // Prompt + suggestions
   pickerOpen(): boolean
@@ -137,6 +146,28 @@ export function handleKeyPress(ctx: KeyboardContext, key: KeyPress): void {
     if (key.name === "escape") {
       key.preventDefault()
       ctx.setReviewPickerOpen(false)
+      return
+    }
+    return
+  }
+
+  // Conversation picker (opened by /walk)
+  if (ctx.walkPickerOpen()) {
+    if (key.name === "up" || key.name === "down") {
+      key.preventDefault()
+      const items = ctx.walkPickerOptions()
+      const dir = key.name === "up" ? -1 : 1
+      ctx.setWalkPickerIndex((i) => Math.max(0, Math.min(i + dir, Math.max(0, items.length - 1))))
+      return
+    }
+    if (key.name === "return" || key.name === "enter") {
+      key.preventDefault()
+      ctx.handleWalkSelection(ctx.walkPickerIndex())
+      return
+    }
+    if (key.name === "escape") {
+      key.preventDefault()
+      ctx.setWalkPickerOpen(false)
       return
     }
     return

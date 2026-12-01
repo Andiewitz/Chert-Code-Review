@@ -3,18 +3,18 @@
 
 import type { CommandContext } from "./context"
 
-/** What a /walk argument asks for. No argument means the newest session. */
+/** What a /walk argument asks for. No argument opens the conversation picker. */
 export interface WalkRequest {
-  /** Continue this session instead of the project's newest. */
+  /** Continue this session instead of opening the picker. */
   sessionId?: string
   /** Start without author context. */
   fresh?: boolean
 }
 
 /**
- * `/walk` with no argument continues the newest session for this project;
- * `fresh` starts clean; anything else is a session id. The session keeps its
- * own model and conversation, so there is nothing else to choose.
+ * `/walk` with no argument opens the conversation picker; `fresh` starts clean;
+ * anything else is a session id. The session keeps its own model and
+ * conversation, so there is nothing else to choose.
  */
 export function parseWalkArg(arg: string): WalkRequest {
   const trimmed = arg.trim()

@@ -13,6 +13,12 @@ export interface SessionInfo {
   title: string
   /** Unix milliseconds of the last update. */
   updatedAt: number
+  /** The directory opencode records for the session, when known. */
+  directory?: string
+  /** `provider/model`, when opencode reports it. */
+  model?: string
+  /** The session is mid-run rather than idle. */
+  running?: boolean
 }
 
 export interface HarnessDetection {
@@ -27,6 +33,12 @@ export type HarnessMode = "author-context" | "fresh"
 
 export interface StartOptions {
   projectRoot: string
+  /**
+   * The directory opencode records for a resumed session. Defaults to
+   * `projectRoot`; a conversation started elsewhere keeps its own directory so
+   * runtime MCP tools stay visible to it.
+   */
+  sessionDirectory?: string
   /** Session to open. Without one the review starts a fresh session. */
   baseSessionId?: string
   /**
@@ -59,6 +71,8 @@ export interface HarnessAdapter {
   detect(): Promise<HarnessDetection>
   /** Recent sessions for this project, newest first. Empty when unsupported. */
   listSessions(projectRoot: string): SessionInfo[]
+  /** Sessions across projects, for the conversation picker. Optional. */
+  listConversations?(projectRoot: string): Promise<SessionInfo[]>
   /** Open `baseSessionId` (forked or resumed), or start fresh. */
   start(options: StartOptions): Promise<ReviewSession>
   /** A single request that keeps no session, for plain prompts. */

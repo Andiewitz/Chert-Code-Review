@@ -34,9 +34,9 @@ serving plain-text prompts; `/walk` requires a harness.
 
 ## Harnesses
 
-| harness    | detection                                      | session discovery                     | isolation                     |
-| ---------- | ---------------------------------------------- | ------------------------------------- | ----------------------------- |
-| `opencode` | `opencode --version` (+ server probe when set) | `opencode session list --format json` | `--agent plan` (edits denied) |
+| harness    | detection                                      | session discovery                       | isolation                     |
+| ---------- | ---------------------------------------------- | --------------------------------------- | ----------------------------- |
+| `opencode` | `opencode --version` (+ server probe when set) | `GET /api/session` (CLI list fallback)  | `--agent plan` (edits denied) |
 
 opencode is the walk's only harness: the review continues the developer's own
 session, so there is no fallback and no model choice. By default every call is
@@ -63,10 +63,18 @@ flag; `bun run check` fails if one appears.
 
 ## Starting a walk
 
-`/walk` continues the newest session opencode lists for this project. `/walk <id>`
-continues a session you name; `/walk fresh` starts a new session without author
-context. Typing `/walk ` shows the continue and `fresh` choices. Nothing happens
-until you run the command: no review work happens in the background.
+`/walk` opens a picker of opencode conversations across projects, running ones
+first, so the conversation you are actually in is reachable even when it started
+in another directory. Choosing one continues it in place; the picker shows each
+conversation's directory, model and running/idle state, and marks the current
+opencode session. `/walk <id>` skips the picker and continues a session you name;
+`/walk fresh` starts a new session without author context. Typing `/walk ` shows
+the command and `fresh` suggestions. Nothing happens until you run the command:
+no review work happens in the background.
+
+A conversation started in another directory keeps that directory for the walk,
+so opencode's project-scoped tools and the runtime-registered chert tools stay
+visible to it. The review itself still reads the project you opened in chert.
 
 A run that exits nonzero but printed a usable answer is still an answer: the CLI
 reports some warnings that way, and chert keeps the text instead of failing the

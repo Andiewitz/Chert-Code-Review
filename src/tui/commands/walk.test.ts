@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { parseWalkArg } from "./walk"
 
 describe("parseWalkArg", () => {
-  test("no argument asks for the newest session", () => {
+  test("no argument asks for the conversation picker", () => {
     expect(parseWalkArg("")).toEqual({})
     expect(parseWalkArg("   ")).toEqual({})
   })

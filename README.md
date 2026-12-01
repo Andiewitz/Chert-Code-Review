@@ -114,7 +114,7 @@ See [docs/opencode.md](docs/opencode.md) for the session and server details.
 | /highlights [clear [yes]]                                     | list or clear highlights                     |
 | /export                                                       | export review notes to markdown              |
 | /review [working\|staged\|branch [base]\|last\|commit <ref>]  | what to review                               |
-| /walk [opencode [model]\|fresh\|session-id]                   | guided review: an agent walks you through each file|
+| /walk [fresh\|session-id]                                     | guided review: an agent walks you through each file|
 | /connect [connector [key\|model]]                             | connector status / save a key / pin an opencode model|
 | /disconnect <connector>                                       | remove a saved key or an opencode model pin  |
 | /use <connector> [model]                                      | route plain-text prompts (opencode or a provider)|

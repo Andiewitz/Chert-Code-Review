@@ -27,7 +27,7 @@ import {
   modelErrorHint,
   recommendOpencodeModel,
 } from "./opencode-models"
-import { listOpencodeSessions } from "./opencode-sessions"
+import { listOpencodeConversations, listOpencodeSessions } from "./opencode-sessions"
 import { probeServer, resolveServerUrl } from "./opencode-server"
 import type { ServerHealth } from "./opencode-server"
 import { describeExit, probeVersion, runProcess } from "./process"
@@ -187,6 +187,7 @@ async function startOpencode(
 ): Promise<ReviewSession> {
   const baseSessionId = startOptions.baseSessionId
   const resume = startOptions.resume === true && baseSessionId !== undefined
+  const directory = startOptions.sessionDirectory ?? startOptions.projectRoot
   const argv = [...base()]
   // A title would rename the developer's conversation, so only fresh/forked
   // sessions get one.
@@ -196,12 +197,12 @@ async function startOpencode(
     if (!resume) argv.push("--fork")
   }
   argv.push(OPENING_PROMPT)
-  const events = await runOnce(argv, { cwd: startOptions.projectRoot, timeoutMs })
+  const events = await runOnce(argv, { cwd: directory, timeoutMs })
   if (events.error !== null) {
     // The opening call created a session before it failed; close the one it named.
     if (events.sessionId !== null) {
       closeEventSession(
-        makeSession(events.sessionId, "fresh", base, startOptions.projectRoot, timeoutMs, model, recommend),
+        makeSession(events.sessionId, "fresh", base, directory, timeoutMs, model, recommend),
       )
     }
     throw new Error(model === undefined ? events.error : modelErrorHint(model, events.error, recommend?.()))
@@ -215,7 +216,7 @@ async function startOpencode(
     throw new Error("opencode did not fork; refusing to write into your original conversation")
   }
   const mode = baseSessionId === undefined ? "fresh" : "author-context"
-  return makeSession(id, mode, base, startOptions.projectRoot, timeoutMs, model, recommend)
+  return makeSession(id, mode, base, directory, timeoutMs, model, recommend)
 }
 
 /** `run`, the read-only agent, the pinned model and the configured server. */
@@ -336,6 +337,10 @@ export function createOpencodeHarness(options: OpencodeHarnessOptions = {}): Har
     return probeVersion(command) === null ? [] : listOpencodeSessions(command, projectRoot)
   }
 
+  async function listConversations(projectRoot: string): Promise<SessionInfo[]> {
+    return probeVersion(command) === null ? [] : listOpencodeConversations(command, projectRoot)
+  }
+
   async function start(startOptions: StartOptions): Promise<ReviewSession> {
     await requireAvailable()
     return startOpencode(baseArgv, startOptions, timeoutMs, model, () => recommend())
@@ -346,6 +351,7 @@ export function createOpencodeHarness(options: OpencodeHarnessOptions = {}): Har
     label: "opencode",
     detect,
     listSessions,
+    listConversations,
     listModels,
     start,
     askOnce,

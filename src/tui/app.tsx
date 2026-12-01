@@ -73,7 +73,7 @@ import type { ReviewState } from "../review/state"
 import { createWalk } from "../review/walk"
 import type { Walk, WalkFileResult } from "../review/walk"
 import type { AskResponse, PlanResponse } from "../review/protocol"
-import type { HarnessAdapter } from "../harness/types"
+import type { HarnessAdapter, SessionInfo } from "../harness/types"
 import { createOpencodeHarness } from "../harness/opencode"
 import { probeVersion } from "../harness/process"
 import { startReviewTools } from "../mcp/host"
@@ -186,6 +186,9 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   const [menuIndex, setMenuIndex] = createSignal(0)
   const [reviewPickerOpen, setReviewPickerOpen] = createSignal(false)
   const [reviewPickerIndex, setReviewPickerIndex] = createSignal(0)
+  const [walkPickerOpen, setWalkPickerOpen] = createSignal(false)
+  const [walkPickerIndex, setWalkPickerIndex] = createSignal(0)
+  const [walkConversations, setWalkConversations] = createSignal<SessionInfo[]>([])
   const [projectsOpen, setProjectsOpen] = createSignal(false)
   const [projectsIndex, setProjectsIndex] = createSignal(0)
   const [doneIndex, setDoneIndex] = createSignal(0)
@@ -215,6 +218,8 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   let walkToken = 0
   let walk: Walk | null = null
   let reviewTools: ReviewToolsHandle | null = null
+  let walkHarness: HarnessAdapter | null = null
+  let walkPickerToken = 0
   const [highlights, setHighlights] = createSignal<Highlight[]>([])
   const [resolvedHighlights, setResolvedHighlights] = createSignal(
     new Map<string, { startRow: number; endRow: number; moved: boolean } | null>(),
@@ -475,7 +480,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       {
         key: "walk-session",
         label: "/walk",
-        description: "continue this project's newest opencode session",
+        description: "choose an opencode conversation",
         insert: "/walk",
       },
       {
@@ -929,13 +934,6 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     setAnswerOpen(true)
   }
 
-  /** An explicit session id, `fresh` for none, else the project's newest. */
-  function walkBaseSession(harness: HarnessAdapter, request: WalkRequest): string | undefined {
-    if (request.fresh === true) return undefined
-    if (request.sessionId !== undefined) return request.sessionId
-    return harness.listSessions(cwd())[0]?.id
-  }
-
   function walkKeyFor(): string {
     const src = reviewSource()
     const detail =
@@ -973,12 +971,67 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     }
   }
 
-  function beginWalk(harness: HarnessAdapter, list: ReviewFile[], baseSessionId: string | undefined): Walk {
+  /** Conversations across projects; the project list is the fallback. */
+  async function conversationsFor(harness: HarnessAdapter): Promise<SessionInfo[]> {
+    try {
+      return await (harness.listConversations?.(cwd()) ?? Promise.resolve(harness.listSessions(cwd())))
+    } catch {
+      return []
+    }
+  }
+
+  async function conversationDirectory(
+    harness: HarnessAdapter,
+    id: string,
+  ): Promise<string | undefined> {
+    const sessions = await conversationsFor(harness)
+    return sessions.find((session) => session.id === id)?.directory
+  }
+
+  async function openWalkPicker(harness: HarnessAdapter): Promise<void> {
+    walkHarness = harness
+    const token = ++walkPickerToken
+    setStatus("Finding opencode conversations…")
+    const sessions = await conversationsFor(harness)
+    if (token !== walkPickerToken) return
+    setStatus(
+      sessions.length === 0
+        ? "No opencode conversations found; choose Fresh session."
+        : "",
+    )
+    setWalkConversations(sessions)
+    setWalkPickerIndex(0)
+    setWalkPickerOpen(true)
+  }
+
+  function handleWalkSelection(index: number): void {
+    const option = walkPickerOptions()[index]
+    if (option === undefined) return
+    const harness = walkHarness
+    walkPickerToken += 1
+    setWalkPickerOpen(false)
+    if (harness === null) return
+    if (option.value === "__fresh__") {
+      void beginWalkWith(harness, undefined, undefined)
+      return
+    }
+    const session = walkConversations().find((entry) => entry.id === option.value)
+    if (session === undefined) return
+    void beginWalkWith(harness, session.id, session.directory)
+  }
+
+  function beginWalk(
+    harness: HarnessAdapter,
+    list: ReviewFile[],
+    baseSessionId: string | undefined,
+    sessionDirectory: string | undefined,
+  ): Walk {
     const token = ++walkToken
     const stale = () => token !== walkToken
     return createWalk({
       harness,
       projectRoot: cwd(),
+      sessionDirectory,
       files: list,
       source: reviewSource(),
       sourceLabel: sourceLabel(),
@@ -1008,11 +1061,61 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     })
   }
 
+  async function beginWalkWith(
+    harness: HarnessAdapter,
+    baseSessionId: string | undefined,
+    sessionDirectory: string | undefined,
+  ): Promise<void> {
+    const list = files() ?? []
+    if (list.length === 0) {
+      showError("Nothing to walk through: no changed files in this review.")
+      return
+    }
+    stopWalk()
+    const toolsToken = walkToken
+    const directory = sessionDirectory ?? cwd()
+    setStatus("Connecting review tools…")
+    const started = await startReviewTools(reviewToolSource(), directory).catch((error: unknown) => ({
+      tools: null,
+      reason: error instanceof Error ? error.message : String(error),
+    }))
+    if (toolsToken !== walkToken) {
+      // Quit or another /walk while the tools were starting: do not attach them.
+      started.tools?.close()
+      return
+    }
+    reviewTools = started.tools
+    setStatus("")
+    if (started.tools === null) {
+      addEntry("system", `Review tools unavailable (${started.reason}); the walk continues without them.`)
+    }
+    const elsewhere =
+      sessionDirectory !== undefined && sessionDirectory !== cwd()
+        ? ` from ${shortenPath(displayPath(sessionDirectory), 40)}`
+        : ""
+    addEntry(
+      "system",
+      baseSessionId === undefined
+        ? `No author session to continue; starting a fresh ${harness.label} session.`
+        : `Continuing ${harness.label} session ${baseSessionId}${elsewhere}.`,
+    )
+    setView("review")
+    walk = beginWalk(harness, list, baseSessionId, sessionDirectory)
+    setWalkActive(true)
+    await walk.start()
+    const session = walk.sessionId()
+    if (session === null) {
+      // The opening call failed: leave the review usable without a walk.
+      stopWalk()
+      return
+    }
+    setWalkSession(session)
+  }
+
   /**
-   * /walk: continue an opencode session and let it narrate each changed file.
-   * With no argument the newest session for this project is continued, `fresh`
-   * starts without author context, and anything else is a session id. The
-   * session keeps its model and conversation.
+   * /walk: choose an opencode conversation (or Fresh), then let the agent
+   * narrate each changed file. `fresh` skips the picker; a session id continues
+   * that conversation directly. The session keeps its model and context.
    */
   async function startWalk(arg: string): Promise<void> {
     const list = files() ?? []
@@ -1027,41 +1130,16 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       return
     }
     const harness = choice.harness
-    const baseSessionId = walkBaseSession(harness, request)
-    stopWalk()
-    const toolsToken = walkToken
-    setStatus("Connecting review tools…")
-    const started = await startReviewTools(reviewToolSource(), cwd()).catch((error: unknown) => ({
-      tools: null,
-      reason: error instanceof Error ? error.message : String(error),
-    }))
-    if (toolsToken !== walkToken) {
-      // Quit or another /walk while the tools were starting: do not attach them.
-      started.tools?.close()
+    if (request.fresh === true) {
+      await beginWalkWith(harness, undefined, undefined)
       return
     }
-    reviewTools = started.tools
-    setStatus("")
-    if (started.tools === null) {
-      addEntry("system", `Review tools unavailable (${started.reason}); the walk continues without them.`)
-    }
-    addEntry(
-      "system",
-      baseSessionId === undefined
-        ? `No author session to continue; starting a fresh ${harness.label} session.`
-        : `Continuing ${harness.label} session ${baseSessionId}.`,
-    )
-    setView("review")
-    walk = beginWalk(harness, list, baseSessionId)
-    setWalkActive(true)
-    await walk.start()
-    const session = walk.sessionId()
-    if (session === null) {
-      // The opening call failed: leave the review usable without a walk.
-      stopWalk()
+    if (request.sessionId !== undefined) {
+      const directory = await conversationDirectory(harness, request.sessionId)
+      await beginWalkWith(harness, request.sessionId, directory)
       return
     }
-    setWalkSession(session)
+    await openWalkPicker(harness)
   }
 
   /** A question for the review session, shown in the same answer pane. */
@@ -1116,7 +1194,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
 
   // Menu options
   const menuOptions = createMemo<SelectOption[]>(() => [
-    { name: "Walk through with agent", description: "continue your opencode session", value: 0 },
+    { name: "Walk through with agent", description: "choose an opencode conversation", value: 0 },
     { name: "Browse files", description: "every file in the project", value: 1 },
     { name: "Session log", description: "this session's messages and output", value: 2 },
     { name: "Recent projects", description: "switch to another project", value: 3 },
@@ -1127,6 +1205,25 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     { name: "Help", description: "keys and commands", value: 8 },
     { name: "Quit", description: "exit chert", value: 9 },
   ])
+
+  /** The conversation picker: running first, then recent, then Fresh. */
+  const walkPickerOptions = createMemo<SelectOption[]>(() => {
+    const current = process.env.OPENCODE_SESSION_ID
+    const rows = walkConversations().map((session) => {
+      const where =
+        session.directory === undefined ? "unknown project" : shortenPath(displayPath(session.directory), 42)
+      const parts = [session.running === true ? "running" : "idle", where]
+      if (session.model !== undefined) parts.push(session.model)
+      if (session.id === current) parts.push("this conversation")
+      return {
+        name: session.title.trim() === "" ? "(untitled conversation)" : session.title,
+        description: parts.join(" · "),
+        value: session.id,
+      }
+    })
+    rows.push({ name: "Fresh session", description: "start without author context", value: "__fresh__" })
+    return rows
+  })
 
   function listProjects(): void {
     if (loadRecent().length === 0) {
@@ -1389,6 +1486,13 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       setReviewPickerIndex,
       allReviewTargets,
 
+      walkPickerOpen,
+      setWalkPickerOpen,
+      walkPickerIndex,
+      setWalkPickerIndex,
+      walkPickerOptions,
+      handleWalkSelection,
+
       pickerOpen,
       setPickerOpen,
       suggestionIndex,
@@ -1621,6 +1725,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
     }
     if (menuOpen()) return "↑↓ choose · Enter go · Esc close · Ctrl+C quit"
     if (reviewPickerOpen()) return "↑↓ choose · Enter review · Esc close · Ctrl+C quit"
+    if (walkPickerOpen()) return "↑↓ choose · Enter continue · Esc close · Ctrl+C quit"
     if (projectsOpen()) return "↑↓ choose · Enter open · Esc close · Ctrl+C quit"
     if (view() === "tree") return "↑↓ move · Enter open · Esc menu · Ctrl+C quit"
     if (view() === "log") return "Esc menu · Ctrl+C quit"
@@ -1637,7 +1742,8 @@ export function ReviewApp(props: ReviewAppProps = {}) {
       view() === "review" &&
       !menuOpen() &&
       !projectsOpen() &&
-      !reviewPickerOpen(),
+      !reviewPickerOpen() &&
+      !walkPickerOpen(),
   )
 
   /** Width the hints may use before the status and the action buttons. */
@@ -1738,7 +1844,7 @@ export function ReviewApp(props: ReviewAppProps = {}) {
   // the pointer, so the user can paste them into the prompt for the agent.
   // Arrow keys stay on the file list.
   useSelectionHandler((selection) => {
-    if (view() !== "review" || !hasProject() || menuOpen() || projectsOpen()) return
+    if (view() !== "review" || !hasProject() || menuOpen() || projectsOpen() || walkPickerOpen()) return
     const box = codeScrollRef
     if (!box) return
     const rows = codeRows()
@@ -2216,6 +2322,9 @@ export function ReviewApp(props: ReviewAppProps = {}) {
         reviewPickerOpen={reviewPickerOpen}
         reviewPickerIndex={reviewPickerIndex}
         allReviewTargets={allReviewTargets}
+        walkPickerOpen={walkPickerOpen}
+        walkPickerIndex={walkPickerIndex}
+        walkPickerOptions={walkPickerOptions}
         projectsOpen={projectsOpen}
         projectsIndex={projectsIndex}
         hasProject={hasProject}

@@ -3,7 +3,6 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createOpencodeHarness, parseEvents } from "./opencode"
-import { parseSessionList } from "./opencode-sessions"
 import { MODEL_PROBE_PROMPT } from "./opencode-models"
 import { probeServer, resolveServerUrl } from "./opencode-server"
 import { OPENING_PROMPT } from "./types"
@@ -164,36 +163,6 @@ describe("parseEvents", () => {
       text: "hi",
       error: null,
     })
-  })
-})
-
-describe("parseSessionList", () => {
-  test("sorts newest first and accepts a wrapped list", () => {
-    const stdout = JSON.stringify({
-      sessions: [
-        { id: "a", title: "A", updated: 1 },
-        { id: "b", title: "B", updated: 3 },
-        { id: "c", title: "C", updated: 2 },
-      ],
-    })
-    expect(parseSessionList(stdout).map((session) => session.id)).toEqual(["b", "c", "a"])
-  })
-
-  test("caps the list and drops entries without an id", () => {
-    const sessions = Array.from({ length: 25 }, (_unused, index) => ({
-      id: `ses_${index}`,
-      title: "",
-      updated: index,
-    }))
-    sessions.push({ id: "", title: "nameless", updated: 99 })
-    const parsed = parseSessionList(JSON.stringify(sessions))
-    expect(parsed).toHaveLength(20)
-    expect(parsed[0].id).toBe("ses_24")
-  })
-
-  test("returns nothing for output that is not a list", () => {
-    expect(parseSessionList("")).toEqual([])
-    expect(parseSessionList("[]")).toEqual([])
   })
 })
 

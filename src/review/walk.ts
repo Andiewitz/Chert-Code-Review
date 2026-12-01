@@ -48,6 +48,8 @@ export interface WalkOptions {
   baseSessionId?: string
   /** Continue `baseSessionId` instead of forking it. */
   resume?: boolean
+  /** The directory the continued session lives in, when it differs from the project. */
+  sessionDirectory?: string
   /** The read-only MCP tools are registered for this walk. */
   reviewTools?: boolean
   /** Shared with the TUI, which also writes approvals into it. */
@@ -221,25 +223,30 @@ function planOrder(order: PlanResponse["order"], files: ReviewFile[]): PlanRespo
   return kept
 }
 
+async function openReviewSession(context: Context): Promise<void> {
+  const { harness, projectRoot, sourceLabel, callbacks } = context.options
+  callbacks.status(`Opening ${harness.label}…`)
+  // The opening call is a call too, so it is guarded like every other one.
+  const before = snapshotTree(projectRoot)
+  context.session = await harness.start({
+    projectRoot,
+    sessionDirectory: context.options.sessionDirectory,
+    baseSessionId: context.options.baseSessionId,
+    resume: context.options.resume,
+    title: `Review: ${sourceLabel}`,
+  })
+  const report = compareTrees(before, snapshotTree(projectRoot))
+  if (!report.changed) return
+  context.guardTripped = describeGuard(report)
+  callbacks.status("")
+  callbacks.error(context.guardTripped)
+}
+
 async function startWalk(context: Context): Promise<void> {
-  const { harness, projectRoot, files, sourceLabel, callbacks } = context.options
+  const { projectRoot, files, sourceLabel, callbacks } = context.options
   try {
-    callbacks.status(`Opening ${harness.label}…`)
-    // The opening call is a call too, so it is guarded like every other one.
-    const before = snapshotTree(projectRoot)
-    context.session = await harness.start({
-      projectRoot,
-      baseSessionId: context.options.baseSessionId,
-      resume: context.options.resume,
-      title: `Review: ${sourceLabel}`,
-    })
-    const report = compareTrees(before, snapshotTree(projectRoot))
-    if (report.changed) {
-      context.guardTripped = describeGuard(report)
-      callbacks.status("")
-      callbacks.error(context.guardTripped)
-      return
-    }
+    await openReviewSession(context)
+    if (context.session === null) return
     saveProgress(context, null)
     callbacks.status("Asking the agent for a reading order…")
     const listed = files.map((file) => ({
